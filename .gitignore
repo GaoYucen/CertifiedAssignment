@@ -1,0 +1,16 @@
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+*.o
+*.dSYM/
+/R08/runs/
+/R08/train/
+/R08/results/
+/R08/models/
+/R08/weights/
+/R08/bench_r08.cpp
+/R08/stream_r08
+/R08/export
+/R08/fit_all
+/R08/fit26_cpp
