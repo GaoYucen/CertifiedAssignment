@@ -5,8 +5,9 @@
 // (K = 1024) and CVaR range-anxiety energy risk. Runs the EXACT SAME unmodified
 // fastV2 / baselineV2 / repairShortest / verifyWarm operators!
 const fs = require('node:fs')
+fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
-const grids = require('./grids.json')
+const grids = require('../R08/grids.json')
 const { Heap } = require('../research/heap')
 const { random } = require('../engine')
 const { tail } = require('./provider')

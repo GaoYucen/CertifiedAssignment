@@ -9,11 +9,13 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <queue>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -785,6 +787,7 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
 
 int main() {
     std::ifstream in("grids.json");
+    if (!in) in.open("../R08/grids.json");
     assert(in.good());
     std::stringstream ss; ss << in.rdbuf();
     std::string json = ss.str();
@@ -801,7 +804,9 @@ int main() {
         {"cpp_gust", 512, 1024, true, 3, 57000, {"dense", "queue+", "rows+", "full+", "adapt+"}}
     };
 
+    std::filesystem::create_directories("results_v2");
     std::ofstream out("results_v2/vldb_cpp.csv");
+    if (!out) throw std::runtime_error("Cannot open results_v2/vldb_cpp.csv");
     out << "regime,city,m,K,seed,rep,method,ms,tEvalL1,tEvalL2,tOpt,tVer,opt,cost,solves,coarse,fine,returns\n";
     Rng shuf(20261222);
 

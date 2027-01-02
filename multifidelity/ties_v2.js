@@ -6,6 +6,7 @@
 // 2. Benchmarks logical prices of Witness, Star+, Star+0 (zero-cost initial check), and
 //    Coordinator on 72 Pickup-and-Delivery instances (m=n=16, 48) + explicit P*=0 test.
 const fs = require('node:fs')
+fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
 const { pdWorkload, pdProvider, fastV2, checkGrouped } = require('./engine_v2')
 const { weather } = require('./provider')

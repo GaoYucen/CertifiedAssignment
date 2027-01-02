@@ -4,6 +4,7 @@
 //    mean (m=96), CVaR tail (m=16,48,96, K=4096), and index-free gust-drag (m=16,48,96, K=4096).
 // 2. vldb_scale512.csv: Scalability up to m=n=512 (262,144 pairs) on mean and m=n=288 on gust K=1024.
 const fs = require('node:fs')
+fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
 const { pdWorkload, pdProvider, fastV2, baselineV2, checkGrouped, totalGrouped } = require('./engine_v2')
 const { weather, riskIndex } = require('./provider')

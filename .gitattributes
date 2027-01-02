@@ -1,0 +1,3 @@
+# Keep pinned upstream blobs and executable scripts byte-stable across checkouts.
+R08/xw/source/* -text
+*.sh text eol=lf

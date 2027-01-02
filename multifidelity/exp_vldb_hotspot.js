@@ -5,8 +5,9 @@
 // traces (e.g., NYC TLC / downtown drone hubs). Tests both 3D UAV (CVaR K=4096) and 2D EV
 // street-network ride-hailing (K=1024 CVaR) across NY, SF, and Chicago.
 const fs = require('node:fs')
+fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
-const grids = require('./grids.json')
+const grids = require('../R08/grids.json')
 const { network, tree } = require('./routes')
 const { weather, riskIndex, tail } = require('./provider')
 const { pdProvider, fastV2, baselineV2, checkGrouped, totalGrouped } = require('./engine_v2')

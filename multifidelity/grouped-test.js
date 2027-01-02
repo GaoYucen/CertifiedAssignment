@@ -1,7 +1,7 @@
 'use strict'
 // Exhaustive verification & randomized fuzzing of:
-// 1. Grouped-sharing Theorem 1 (R_{j, g(i)}) vs full corner enumeration (2,000 cases, G=1..4)
-// 2. All v2 operators (star+, rows+, full+, box+, cycle+, star+0, queue+) on 10,000 randomized
+// 1. Grouped-sharing Theorem 1 (R_{j, g(i)}) vs full corner enumeration (1,000 cases, G=1..3)
+// 2. Seven operators plus cycle+ at zero tolerance on 5,000 randomized
 //    multi-level grouped-sharing instances (including P*=0 zero-cost certificate checks!)
 // 3. Nonlinear gust-drag high-fidelity kernel enclosure check (simK > 0)
 const assert = require('node:assert/strict')
@@ -131,7 +131,7 @@ for (let t = 0; t < 5000; t++) {
   if (mode === 'star+0' && z.steps === 0) zeroCertWins++
  }
 }
-console.log(`Part 2 PASSED: 5,000 grouped-sharing multi-level fuzz cases across 7 operators (star+0 zero-cost certs: ${zeroCertWins})!`)
+console.log(`Part 2 PASSED: 5,000 grouped-sharing multi-level fuzz cases across 7 operators plus cycle+ at zero tolerance (star+0 zero-cost certs: ${zeroCertWins})!`)
 
 // Part 3: Verify nonlinear gust-drag high-fidelity kernel enclosure on NY city grid
 const d = pdWorkload('ny', 16, 16, 1201, 'standard', 2)
