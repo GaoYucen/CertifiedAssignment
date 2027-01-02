@@ -1,6 +1,6 @@
 # Certifying Budget-Constrained Assignment Queries with Shared Expensive Attributes
 
-This repository contains the C++17 benchmark for **Table 2** and small-instance correctness tests for grouped regret, incremental assignment repair and the Witness algorithm. Table 2 compares seven methods on six high-cost, single-class dispatch workloads. Its speedups apply to these workloads. With cheaper attributes or multiple agent classes, the cost of verification and the opportunity for sharing can change substantially.
+Companion code and reproduction scripts for *Certifying Budget-Constrained Assignment Queries with Shared Expensive Attributes* (PVLDB Vol. 20). The repository provides the single-threaded C++17 benchmark reproducing **Table 2**, along with the Node.js prototype and correctness tests for grouped regret certification, primal-dual incremental repair, and the Witness algorithm.
 
 ## Quick start
 
@@ -28,13 +28,13 @@ The reported timings were measured on an Apple M5 Max with one benchmark worker.
 | Cached gust | 4096 | 256 | 128.57 | 120.28 | 21.54 | 26.19 | 32.99 | 14.86 | **12.59** | 1.71x |
 | EV CVaR | 4096 | 256 | 38.23 | 14.72 | 1249.77 | 1239.22 | 1248.26 | **7.63** | 8.69 | 1.93x |
 
-Here `K` is the scenario count and `m` is the number of tasks, equal to the number of agents. Take the median of three repetitions per method and snapshot, then the median across the 18 snapshots. Speedup divides the fastest external median by the faster of Adapt+ and Shift, before rounding. For example, EV CVaR gives **1.93×** for Adapt+ and **1.69×** for Shift. This explains the different lower endpoints for the two speedup ranges.
+Here `K` is the scenario count and `m` is the number of tasks (equal to the number of agents). Each cell reports the median across the 18 snapshots of the per-snapshot median over three repetitions; Speedup divides the fastest external baseline median by the faster of Adapt+ and Shift before rounding.
 
-### Audit the recorded results
+### Verify recorded results
 
-[measurements.csv](R08/measurements.csv) contains 2,268 timed observations from the original 108 result files, with warmups excluded. It retains the identifiers, repetition, total query time (`ms`), decision time (`decision`), Level-2 evaluation time (`tEvalL2`), reference objective (`opt`) and returned objective (`cost`). All times are in milliseconds. Method codes `xw`, `mu` and `row` denote X-Wim, SO’23 and RowDualNet. Regime `memo` denotes cached gust.
+[measurements.csv](R08/measurements.csv) contains 2,268 timed observations from the 108 snapshot runs (warmups excluded), recording workload identifiers, repetition, total query latency (`ms`), decision time (`decision`), Level-2 evaluation time (`tEvalL2`), reference optimum (`opt`), and returned objective (`cost`), all in milliseconds. Method codes `xw`, `mu`, and `row` denote X-Wim, SO’23, and RowDualNet; regime `memo` denotes cached gust.
 
-[check_table2.py](R08/check_table2.py) checks city and seed coverage, missing or duplicate repetitions, timing validity and agreement of recorded objectives. It reconstructs all three timing columns in [summary.csv](R08/summary.csv) and compares the displayed latencies and speedups with [RESULTS.md](R08/RESULTS.md) and this page. Testing individual assignments for budget feasibility, uniqueness and interval containment requires running the benchmark.
+[check_table2.py](R08/check_table2.py) verifies city/seed coverage, repetition completeness, timing validity, and objective agreement, reconstructing [summary.csv](R08/summary.csv) and checking it against [RESULTS.md](R08/RESULTS.md) and this README.
 
 ### Run a fresh benchmark
 
@@ -58,7 +58,7 @@ The tests in [multifidelity/](multifidelity/) use seeded examples. Run them toge
 | [witness-check.js](multifidelity/witness-check.js) | 1,500 weighted single-slot cases, 18 lower-bound instances and 10 single-class examples attaining the 3m bound |
 | [prefix-check.js](multifidelity/prefix-check.js) | 500 two-slot instances with exhaustive prefix search on two tasks and two agents |
 
-The Witness reference implementation is single-class. The grouped tests exercise the multi-class verifier. The scenario drivers in `multifidelity/` are separate prototypes. Run them from that directory to keep their outputs in `multifidelity/results_v2/`. The one-command benchmark covers Table 2 only.
+The `multifidelity/` directory also includes the Node.js prototype experiment drivers (`bench_v2.js`, `stream_v2.js`, `ties_v2.js`, `exp_vldb_*.js`) for Sections 6.5–6.7; run them from `multifidelity/` so outputs are written under `multifidelity/results_v2/`.
 
 ## Implementation and data
 

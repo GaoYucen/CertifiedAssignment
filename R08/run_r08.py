@@ -39,18 +39,18 @@ def verify(path, cfg, reps=3):
 def summarize():
     summary_rows = []
     md_lines = [
-        "# R08 Unified 6x7 Top-Venue Main Table Benchmark\n",
-        "Single-thread exclusive C++17 (`clang++ -O3`), 6 target high-cost workloads x 18 snapshots (3 cities x 6 seeds) x 7 methods x 3 shuffled reps. Per-snapshot median of 3 reps, then median across 18 snapshots (ms). All runs verified for exact optimality, budget feasibility, one-to-one matching, and interval enclosure.\n",
-        "| Workload | K | m | IKM (VLDB'21) | OTC (ICAPS'22) | X-Wim (VLDB'26) | ICML'23 | ICML'26 (CPU) | Adapt+ | Shift | Best Ours vs Best Ext |",
+        "# Table 2 Benchmark Results\n",
+        "Single-thread C++17 (`clang++ -O3`), 6 workloads x 18 held-out snapshots (3 cities x 6 seeds) x 7 methods x 3 shuffled repetitions. Each cell reports the median across 18 snapshots of the per-snapshot median over 3 repetitions (ms). All runs verify exact optimality, budget feasibility, one-to-one matching, and interval enclosure.\n",
+        "| Workload | K | m | IKM | OTC | X-Wim | SO'23 | RowDualNet (CPU) | Adapt+ | Shift | Speedup |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     display_order = [
+        ("cvar", 4096, 256, "UAV CVaR"),
         ("gust", 1024, 256, "Gust"),
         ("gust", 4096, 256, "Gust"),
         ("gust", 1024, 512, "Gust"),
-        ("cvar", 4096, 256, "UAV CVaR"),
-        ("ev",   4096, 256, "EV CVaR"),
         ("memo", 4096, 256, "Cached gust"),
+        ("ev",   4096, 256, "EV CVaR"),
     ]
     for tag, K, m, label in display_order:
         per_method = {md: [] for md in MODES}
