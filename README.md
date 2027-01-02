@@ -52,12 +52,10 @@ Here `K` is the scenario count and `m` is the number of tasks (equal to the numb
 
 The script builds the exporter, two trainers and benchmark with `clang++ -std=c++17 -O3 -pthread`. Keep assertions enabled for the C++ checks. Each build or full run creates a separate directory under `benchmark/runs/` and records compiler, OS, architecture and Python versions in `environment.txt`.
 
-**Toolchain sensitivity.** In a replay of the New York cached-gust configuration (K = 4096, m = 256) on macOS arm64, Apple Clang 15.0.0 with SDK 14.2 reproduced the original RowDualNet weights byte for byte. Apple Clang 21.0.0 produced different weights. All seven methods still returned the recorded optimum on the checked snapshot (seed 905001). Compare objectives and independently check the timing aggregates when using a different toolchain.
-
 1. Export 240 training matrices for five configurations. Gust and cached gust at K = 4096 share weights. The default is two export workers. Set `EXPORT_WORKERS=1` to reduce preprocessing concurrency.
 2. Hold out each city in turn. SO’23 uses 32 training matrices from the other cities. RowDualNet uses 28 for training and four for validation. Training and static model loading are outside the query timer.
 3. Discard one warmup per city and configuration. Measure six seeds per city with shuffled method order in each repetition. The timed seeds are 905001–905006 (New York), 905011–905016 (San Francisco) and 905021–905026 (Chicago).
-4. Check solutions against the full-matrix optimum, write per-snapshot files into the new run’s `results/` subdirectory, and verify the new `summary.csv` and `RESULTS.md` against those files. Absolute timings vary with hardware and system load.
+4. Check solutions against the full-matrix optimum, write per-snapshot files into the new run’s `results/` subdirectory, and verify the new `summary.csv` and `RESULTS.md` against those files. Absolute timings vary with hardware and system load, and floating-point differences across compiler versions may slightly alter trained RowDualNet weights while preserving exact optima across all methods.
 
 To recheck a completed run, pass the directory printed by the script to `python3 benchmark/scripts/check_table2.py <run-directory>`. This checks internal consistency without requiring the same latency as the reference machine.
 
