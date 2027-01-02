@@ -114,7 +114,7 @@ def main():
                 continue
             warm_cfg = (tag, K, m, city, base)
             batch = [warm_cfg] + pending
-            with subprocess.Popen(["./stream_r08"], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            with subprocess.Popen(["./stream"], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 for idx, cfg in enumerate(batch):
                     t0 = time.monotonic()
                     t_, k_, m_, c_, s_ = cfg

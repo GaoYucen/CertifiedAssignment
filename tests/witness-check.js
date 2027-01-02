@@ -1,5 +1,5 @@
 'use strict'
-const {witness}=require('./witness'),assert=require('node:assert/strict'),rng=require('../engine').random(1234)
+const {witness}=require('../prototype/witness'),assert=require('node:assert/strict'),rng=require('../prototype/lib/random').random(1234)
 const pick=n=>Math.floor(n*rng())
 function build(m,n,X,b,p){
  const atoms=X.map(([lo,hi,t,price])=>({lo,hi,price,level:0,

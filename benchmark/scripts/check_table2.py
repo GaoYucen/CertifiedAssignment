@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 METHODS = ("ikm", "otc", "xw", "mu", "row", "adapt+", "shift")
 CITIES = ("ny", "sf", "ch")
 WORKLOADS = {
@@ -102,13 +102,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", nargs="?", type=Path, help="directory printed by reproduce.sh")
     args = parser.parse_args()
-    base = args.run or ROOT
-    paths = [ROOT / "measurements.csv"] if not args.run else sorted((base / "results").glob("*.csv"))
+    base = args.run or ROOT / "results"
+    paths = [base / "measurements.csv"] if not args.run else sorted((base / "results").glob("*.csv"))
     samples = load_samples(paths)
     table = check_summary(base / "summary.csv", samples)
-    check_markdown(base / "RESULTS.md", table)
+    check_markdown(base / ("RESULTS.md" if args.run else "README.md"), table)
     if not args.run:
-        check_markdown(ROOT.parent / "README.md", table)
+        check_markdown(ROOT / "README.md", table)
     print("Workload | K | m | " + " | ".join(METHODS) + " | Speedup")
     for row in table:
         print(" | ".join(row))

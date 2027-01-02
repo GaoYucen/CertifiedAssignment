@@ -1,5 +1,5 @@
 'use strict'
-const {shortest}=require('./incremental'),{ikm}=require('../research/ikm'),{total}=require('./solver')
+const {shortest}=require('./incremental'),{ikm}=require('./lib/ikm'),{total}=require('./solver')
 function baseline(Q,mode,tol=0){
  const global=mode==='global';if(global)mode='queue'
  const {a,r,b,p}=Q

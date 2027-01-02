@@ -11,7 +11,7 @@ const assert = require('node:assert/strict')
 const { pdWorkload, pdProvider, fastV2, checkGrouped } = require('./engine_v2')
 const { weather } = require('./provider')
 const { support } = require('./support')
-const { hungarian } = require('../research/mixed')
+const { hungarian } = require('./lib/mixed')
 
 // Quantize a Q instance by step qStep (mWh) while preserving nested intervals and exact containment
 function quantizeQ(Q, qStep) {

@@ -7,12 +7,12 @@
 const fs = require('node:fs')
 fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
-const grids = require('../R08/grids.json')
-const { Heap } = require('../research/heap')
-const { random } = require('../engine')
+const grids = require('../benchmark/data/grids.json')
+const { Heap } = require('./lib/heap')
+const { random } = require('./lib/random')
 const { tail } = require('./provider')
 const { fastV2, baselineV2, checkGrouped, totalGrouped } = require('./engine_v2')
-const { hungarian } = require('../research/mixed')
+const { hungarian } = require('./lib/mixed')
 
 const streetMaps = new Map()
 function streetNetwork(city) {

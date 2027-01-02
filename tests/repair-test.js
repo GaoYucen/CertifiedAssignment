@@ -1,9 +1,9 @@
 'use strict'
 const assert = require('node:assert/strict')
-const { shortest } = require('./incremental')
-const { repairShortest, verifyWarm } = require('./repair')
-const { hungarian } = require('../research/mixed')
-const { random } = require('../engine')
+const { shortest } = require('../prototype/incremental')
+const { repairShortest, verifyWarm } = require('../prototype/repair')
+const { hungarian } = require('../prototype/lib/mixed')
+const { random } = require('../prototype/lib/random')
 
 const rng = random(20261216)
 

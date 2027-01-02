@@ -2,7 +2,7 @@
 // One statistical record per occupied spatial tile, altitude and heading.
 // All energies returned in mWh. Lower/upper intervals enclose rounding.
 'use strict'
-const {w,t}=require('./power.json'),{random}=require('../engine')
+const {w,t}=require('./power.json'),{random}=require('./lib/random')
 function watts(v,k){return w[0]+w[1]*k+w[2]*(v-8)+w[3]*(v-8)**2}
 function weather(G,seed,W=5,K=128){
  const {D}=G,cache=new Map(),start=performance.now()

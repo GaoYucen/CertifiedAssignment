@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict')
 const { pdWorkload, pdProvider, fastV2, baselineV2, totalGrouped } = require('./engine_v2')
 const { weather, riskIndex } = require('./provider')
-const { random } = require('../engine')
+const { random } = require('./lib/random')
 
 console.log('city,m,seed,rep,method,policy,query,field,index,time,cumulative,entries,fine,returns,objective')
 
@@ -27,7 +27,7 @@ for (const city of ['ny', 'sf', 'ch']) {
     return q
    })
    const refObjs = refQs.map((q, k) => {
-    const { hungarian } = require('../research/mixed')
+    const { hungarian } = require('./lib/mixed')
     const C = q.a.map((row, j) => row.map((x, i) => x.lo + q.r[j][0].lo <= q.b[i] ? x.lo + q.r[j][0].lo : Infinity))
     return hungarian(C, q.p).cost
    })

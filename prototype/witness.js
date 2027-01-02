@@ -1,7 +1,7 @@
 // A tie-safe query-competitive reference. Charged in per-atom refinement
 // prices. All lower-optimal supports obtained here by a single residual decomposition.
 'use strict'
-const {matrix,check,components}=require('./solver'),{hungarian}=require('../research/mixed')
+const {matrix,check,components}=require('./solver'),{hungarian}=require('./lib/mixed')
 const {support}=require('./support')
 function witness(Q,cross=false){
  const {a,r,b,p}=Q,m=a.length,n=b.length

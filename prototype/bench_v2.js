@@ -4,8 +4,8 @@
 const assert = require('node:assert/strict')
 const { pdWorkload, pdProvider, fastV2, baselineV2, checkGrouped, totalGrouped } = require('./engine_v2')
 const { weather, riskIndex } = require('./provider')
-const { hungarian } = require('../research/mixed')
-const { random } = require('../engine')
+const { hungarian } = require('./lib/mixed')
+const { random } = require('./lib/random')
 
 const groupName = process.argv[2] || 'main'
 const rng = random(20261218)

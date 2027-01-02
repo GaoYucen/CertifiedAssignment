@@ -1,5 +1,5 @@
 #define main run_snapshot
-#include "bench_r08.cpp"
+#include "benchmark.cpp"
 #undef main
 int main() {
     for (std::string line; std::getline(std::cin, line);) {

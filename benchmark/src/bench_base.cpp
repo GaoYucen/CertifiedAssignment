@@ -9,13 +9,12 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
-#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <queue>
+#include <memory>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -28,7 +27,7 @@ static inline double now_ms() {
 
 static constexpr double INF = std::numeric_limits<double>::infinity();
 
-// Deterministic PRNG matching engine.js (Mulberry32 / LCG-style 32-bit generator)
+// Deterministic PRNG matching prototype/lib/random.js (32-bit LCG)
 struct Rng {
     uint32_t s;
     explicit Rng(uint32_t seed) : s(seed) {}
@@ -71,12 +70,13 @@ static std::vector<double> parse_heights(const std::string& json, const std::str
     return out;
 }
 
-static CityGrid load_city(const std::string& json, const std::string& city) {
+static CityGrid load_city(const std::string& json, const std::string& city, bool road=false) {
     CityGrid g;
     g.name = city;
     g.heights = parse_heights(json, city);
+    if (road) g.N=g.D;
     g.adj.resize(g.N);
-    auto good = [&](int v) { return g.heights[v % g.D] <= 39 + 30 * (v / g.D); };
+    auto good = [&](int v) { return road ? g.heights[v]==0 : g.heights[v % g.D] <= 39 + 30 * (v / g.D); };
     const int dirs[6][3] = {{1,0,0},{0,1,0},{-1,0,0},{0,-1,0},{0,0,1},{0,0,-1}};
     for (int u = 0; u < g.N; ++u) {
         if (!good(u)) continue;
@@ -85,7 +85,7 @@ static CityGrid load_city(const std::string& json, const std::string& city) {
             int nx = x + d[0], ny = y + d[1];
             int v = u + d[0] + d[1] * g.W + d[2] * g.D;
             if (nx < 0 || nx >= g.W || ny < 0 || ny >= g.H || v < 0 || v >= g.N || !good(v)) continue;
-            g.adj[u].push_back({v, d[2] ? 90 : 10});
+            g.adj[u].push_back({v, road?100:(d[2] ? 90 : 10)});
         }
     }
     std::vector<uint8_t> seen(g.N, 0);
@@ -241,12 +241,20 @@ struct Atom {
     const RouteMeta* meta = nullptr;
 };
 
+#include "risk.hpp"
+
 struct EvalStats {
     int coarse = 0, fine = 0, returns = 0;
     double tEvalL1 = 0, tEvalL2 = 0;
 };
 
 struct QueryEnv {
+    const RiskIndex* risk=nullptr;
+    std::vector<double> work;
+    bool cachedGust=false;
+    int shifts=0, batches=0, fallbacks=0;
+    double decision=0, probe=0, graph_ms=0;
+    std::string selected;
     int m, n;
     const WindField* F;
     bool gust;
@@ -298,6 +306,14 @@ struct QueryEnv {
         const RouteMeta& rm = *at.meta;
         int v = rm.speed;
         double alpha = gust ? 0.08 : 0.0;
+        if(risk){
+            bool coarse=!at.level && !direct;
+            risk->eval(at,coarse,work);
+            at.level=coarse?1:2; at.price=4;
+            if(coarse){++stats.coarse; stats.tEvalL1+=now_ms()-t0;}
+            else {++stats.fine; stats.returns+=rm.is_ret; stats.tEvalL2+=now_ms()-t0;}
+            return;
+        }
         if (at.level == 0 && !direct) {
             double l = rm.fixed, h = rm.fixed;
             for (auto [tid, dist] : rm.groups) {
@@ -317,6 +333,8 @@ struct QueryEnv {
                 double invV2 = alpha / (v * v), vv = v * v;
                 int K = F->K;
                 for (auto [tid, dist] : rm.groups) {
+                    int key=3*tid+sidx(v);
+                    if(cachedGust && has_ex[key]){cost+=dist*ex_cache[key];continue;}
                     const auto& c = F->tiles[tid];
                     const auto& av = (c.d % 2) ? c.v : c.u;
                     const auto& bv = (c.d % 2) ? c.u : c.v;
@@ -326,6 +344,7 @@ struct QueryEnv {
                         double x = sgn * av[k], y = bv[k];
                         acc += (1.0 + invV2 * y * y) / (x + std::sqrt(vv - y * y));
                     }
+                    if(cachedGust){has_ex[key]=1;ex_cache[key]=acc/K;}
                     cost += dist * (acc / K);
                 }
             } else {
@@ -591,9 +610,44 @@ static std::vector<std::vector<int>> find_components(int m, int n, const std::ve
     return out;
 }
 
-static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
+#include "external.hpp"
+#include "xwrap.hpp"
+#include "warm.hpp"
+
+static RunResult run_operator(QueryEnv& Q, const std::string& requested) {
+    if(requested=="mu"||requested=="cold")return warm_run(Q,requested=="mu");
+    if(requested=="xw") return xw_run(Q);
+    if(requested=="ikm" || requested=="otc") return external_km(Q,requested=="otc");
     const int m = Q.m, n = Q.n;
     double tStart = now_ms();
+    if(requested=="plan"){
+        // Charge probes and reuse their intervals/caches. Units are milliseconds.
+        // Development-calibrated proxies, fixed before unseen seeds.
+        int samples=std::min(8,m), groups=0;
+        for(int h=0;h<samples;++h){
+            int j=(h*m+m/2)/samples, i=((h*5)%samples*n+n/2)/samples;
+            auto& a=Q.a[j*n+i];
+            groups+=int(a.meta->groups.size());
+            Q.refine(a); Q.refine(a);
+        }
+        double t2=Q.stats.tEvalL2/samples;
+        double rows=double(m)*n;
+        double tile=t2*samples/std::max(groups,1);
+        bool scalar=!Q.risk&&(!Q.gust||Q.cachedGust);
+        double dense=scalar? (rows*(0.000095+0.00000006*m)+tile*Q.has_ex.size())
+                           : rows*t2+rows*0.00004;
+        double lazy=rows*(0.00008+0.00000018*m)+1.5*m*t2;
+        double verify=rows*(0.000035+0.00000010*m);
+        if(dense<=lazy) Q.selected="dense";
+        else if(0.45*m*t2>verify) Q.selected="adapt+";
+        else if(m*t2<0.1*lazy) Q.selected="queue+";
+        else Q.selected="shift";
+        Q.direct=Q.selected=="dense";
+        Q.probe=t2;
+        Q.decision=now_ms()-tStart;
+    }
+#include "plan2.inc"
+    const std::string& mode=(requested=="plan"||requested=="plan2")?Q.selected:requested;
     double tOpt = 0, tVer = 0, optRepairLast = 0;
     int solves = 0;
 
@@ -602,7 +656,7 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
         return v > Q.b[i] ? INF : v;
     };
 
-    if (mode == "dense") {
+    if (mode == "dense" || requested=="oracle") {
         for (int j = 0; j < m; ++j) {
             Q.refine(Q.r[j]);
             for (int i = 0; i < n; ++i) Q.refine(Q.a[j * n + i]);
@@ -612,6 +666,19 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
         double t0 = now_ms();
         auto res = shortest_cold(m, n, L, Q.p, [](int, int) { return false; }, nullptr);
         tOpt = now_ms() - t0; solves = 1;
+        if(requested=="oracle"){
+            // Full dual and primal check, including complementary slackness on
+            // deferred rows and non-owned columns. Never in measured runs.
+            std::vector<bool> used(n);
+            for(int j=0;j<m;++j){
+                int i=res.match[j];
+                assert(res.u[j]<=Q.p[j]);
+                if(i<0) assert(res.u[j]==Q.p[j]);
+                else { assert(!used[i] && L[j*n+i]+res.q[i]==res.u[j]); used[i]=true; }
+                for(int k=0;k<n;++k) assert(res.u[j]<=L[j*n+k]+res.q[k]);
+            }
+            for(int k=0;k<n;++k) assert(res.q[k]>=0 && (used[k]||res.q[k]==0));
+        }
         return {std::move(res.match), now_ms() - tStart, Q.stats.tEvalL1, Q.stats.tEvalL2, tOpt, 0.0, solves, Q.stats.coarse, Q.stats.fine, Q.stats.returns};
     }
 
@@ -655,8 +722,10 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
     bool plain = (mode == "box+");
     bool full = (mode == "full+");
     bool rowsM = (mode == "rows+");
-    bool adaptM = (mode == "adapt+");
-    std::vector<double> D(m * n);
+    const bool shift = mode=="shift" || mode=="cert";
+    bool adaptM = (mode == "adapt+" || shift);
+    double previousVer=0;
+    std::vector<double> D(shift ? 0 : m * n);
     MatchState warm; bool hasWarm = false;
 
     auto refine_atom = [&](int j, int i) {
@@ -680,6 +749,39 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
         solves++; warm = std::move(res); hasWarm = true;
         const auto& M = warm.match;
 
+        // G=1 only. Costs in L already exclude all edges that fail lower admission.
+        // If matched approaches are exact, row-shifting u by the full shared
+        // width preserves every real-column inequality. Deferral caps the shift.
+        if (shift) {
+            double tick=now_ms();
+            int open=0, conflicts=0;
+            for (int j=0;j<m;++j) if (M[j]>=0) {
+                int i=M[j]; const Atom &a=Q.a[j*n+i], &r=Q.r[j];
+                open += a.hi>a.lo;
+                conflicts += a.hi+r.hi>Q.b[i] || warm.u[j]+(r.hi-r.lo)>Q.p[j];
+            }
+            tVer+=now_ms()-tick;
+            if (!open && !conflicts) {
+                ++Q.shifts;
+                return {M,now_ms()-tStart,Q.stats.tEvalL1,Q.stats.tEvalL2,tOpt,tVer,solves,Q.stats.coarse,Q.stats.fine,Q.stats.returns};
+            }
+            // Use a first batch to observe actual L2 costs. Compare subsequent
+            // batches to measured verification/repair work, never to offline times.
+            double estimate=Q.stats.fine ? Q.stats.tEvalL2/Q.stats.fine : 0.;
+            if (mode=="shift" && (!open || !Q.stats.fine ||
+                   open*estimate<=std::max(previousVer,optMs))) {
+                ++Q.batches;
+                for (int j=0;j<m;++j) if (M[j]>=0) {
+                    int i=M[j]; const Atom &a=Q.a[j*n+i], &r=Q.r[j];
+                    if (a.hi>a.lo) refine_atom(j,i);
+                    else if (a.hi+r.hi>Q.b[i] || warm.u[j]+(r.hi-r.lo)>Q.p[j]) {
+                        assert(r.hi>r.lo);
+                        refine_atom(j,-1);
+                    }
+                }
+                continue;
+            }
+        }
         bool changed = false;
         for (int j = 0; j < m; ++j) {
             int i = M[j];
@@ -695,6 +797,10 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
         if (changed) continue;
 
         double t1 = now_ms(), ev0 = Q.stats.tEvalL1 + Q.stats.tEvalL2;
+        if (shift) {
+            ++Q.fallbacks;
+            if (D.empty()) D.resize(m*n);
+        }
         auto transformed = [&](int j, int i) -> double {
             const Atom& x = Q.a[j * n + i]; const Atom& y = Q.r[j];
             if (M[j] == i) return x.hi + y.hi;
@@ -740,7 +846,7 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
         MatchState ver = repair_shortest(m, n, D, Q.p, challenge, &vwarm);
         double ev1 = Q.stats.tEvalL1 + Q.stats.tEvalL2;
         double verLastMs = std::max(0.0, now_ms() - t1 - (ev1 - ev0));
-        tVer += verLastMs; solves++;
+        tVer += verLastMs; previousVer=verLastMs; solves++;
         if (hiTot - ver.cost <= 0.0) {
             return {M, now_ms() - tStart, Q.stats.tEvalL1, Q.stats.tEvalL2, tOpt, tVer, solves, Q.stats.coarse, Q.stats.fine, Q.stats.returns};
         }
@@ -785,149 +891,172 @@ static RunResult run_operator(QueryEnv& Q, const std::string& mode) {
     }
 }
 
-int main() {
+#ifndef UAV_UNIT
+static std::string train_path;
+int main(int argc, char** argv) {
+    // regime m K city seed reps csv modes...
+    assert(argc>=9);
+    const std::string tag(argv[1]), city(argv[4]);
+    int size=std::stoi(argv[2]), K=std::stoi(argv[3]), reps=std::stoi(argv[6]);
+    uint32_t seed=std::stoul(argv[5]);
+    assert(size>0 && size<=1024 && reps>0 && (city=="ny"||city=="sf"||city=="ch"));
+    const bool road=tag=="ev", risk=road||tag=="cvar";
+    assert(tag=="gust"||tag=="memo"||tag=="mean"||risk);
+    std::vector<std::string> modes(argv+8,argv+argc);
+    for(const auto& mode:modes) assert(mode=="plan2"||mode=="mu"||mode=="cold"||mode=="xw"||mode=="ikm"||mode=="otc"||mode=="dense"||mode=="queue"||mode=="queue+"||
+        mode=="box+"||mode=="full+"||mode=="adapt+"||mode=="cert"||mode=="shift"||mode=="plan");
+    if(std::find(modes.begin(),modes.end(),"mu")!=modes.end()){
+        assert((tag=="mean"||tag=="memo"||tag=="gust")&&size==256);
+        std::ifstream mod("models/"+(tag=="mean"?tag:std::string("memo"))+"-"+city);
+        pred23.resize(512);for(auto &v:pred23){mod>>v;assert(mod&&std::isfinite(v));}
+    }
     std::ifstream in("grids.json");
-    if (!in) in.open("../R08/grids.json");
     assert(in.good());
     std::stringstream ss; ss << in.rdbuf();
     std::string json = ss.str();
-    std::vector<CityGrid> cities = {load_city(json, "ny"), load_city(json, "sf"), load_city(json, "ch")};
+    CityGrid g = load_city(json,city,road);
+    struct Job { std::string regime; int m,K; bool gust; std::vector<std::string> modes; };
+    Job job{tag,size,K,tag=="gust"||tag=="memo",modes};
+    int m=size,n=size;
+    assert(!std::ifstream(argv[7]).good());
+    std::ofstream out; if(train_path.empty())out.open(argv[7]); assert(out.good());
+    out<<"regime,city,m,K,seed,rep,method,ms,tEvalL1,tEvalL2,tOpt,tVer,opt,cost,solves,coarse,fine,returns,shift,batches,fallbacks,selected,decision,probe,prep,graph_ms\n";
+    Rng shuf(seed^20261222u);
+    double prep=now_ms();
+    Rng rng(seed);
+    // Sample m distinct pickups and m distinct dropoffs; origins sampled independently (distinct among origins)
+    std::vector<int> pool = g.sites;
+    for (int i = static_cast<int>(pool.size()) - 1; i > 0; --i) std::swap(pool[i], pool[rng.randint(i + 1)]);
+    assert(static_cast<int>(pool.size()) >= m + 1);
+    std::vector<int> pickups(pool.begin(), pool.begin() + m);
+    // If 2*m <= sites.size(), disjoint dropoffs; else sample distinct dropoffs != pickup[j]
+    std::vector<int> dropoffs(m);
+    if (static_cast<int>(pool.size()) >= 2 * m) {
+        dropoffs.assign(pool.begin() + m, pool.begin() + 2 * m);
+    } else {
+        for (int j = 0; j < m; ++j) dropoffs[j] = pool[(j + m) % pool.size()];
+    }
+    std::vector<int> opool = g.sites;
+    for (int i = static_cast<int>(opool.size()) - 1; i > 0; --i) std::swap(opool[i], opool[rng.randint(i + 1)]);
+    std::vector<int> origins(opool.begin(), opool.begin() + n);
 
-    struct Job { std::string regime; int m; int K; bool gust; int seeds; uint32_t seed0; std::vector<std::string> modes; };
-    std::vector<Job> jobs = {
-        {"cpp_mean", 96, 128, false, 3, 51000, {"dense", "queue", "queue+", "box+", "full+", "adapt+"}},
-        {"cpp_mean", 256, 128, false, 3, 52000, {"dense", "queue", "queue+", "box+", "full+", "adapt+"}},
-        {"cpp_mean", 512, 128, false, 3, 53000, {"dense", "queue", "queue+", "full+", "adapt+"}},
-        {"cpp_mean", 1024, 128, false, 3, 54000, {"dense", "queue", "queue+", "full+", "adapt+"}},
-        {"cpp_gust", 96, 1024, true, 3, 55000, {"dense", "queue+", "box+", "rows+", "full+", "adapt+"}},
-        {"cpp_gust", 256, 1024, true, 3, 56000, {"dense", "queue+", "box+", "rows+", "full+", "adapt+"}},
-        {"cpp_gust", 512, 1024, true, 3, 57000, {"dense", "queue+", "rows+", "full+", "adapt+"}}
-    };
+    std::vector<double> payload(m), budget(n), penalty(m, 80000.0);
+    std::vector<int> speed(n);
+    const double pChoices[3] = {0.0, 0.25, 0.5};
+    const int sChoices[3] = {8, 10, 12};
+    for (int j = 0; j < m; ++j) payload[j] = pChoices[rng.randint(3)];
+    for (int i = 0; i < n; ++i) {
+        speed[i] = sChoices[rng.randint(3)];
+        budget[i] = std::round(1000.0 * (17.0 + rng.next() * 19.0));
+    }
 
-    std::filesystem::create_directories("results_v2");
-    std::ofstream out("results_v2/vldb_cpp.csv");
-    if (!out) throw std::runtime_error("Cannot open results_v2/vldb_cpp.csv");
-    out << "regime,city,m,K,seed,rep,method,ms,tEvalL1,tEvalL2,tOpt,tVer,opt,cost,solves,coarse,fine,returns\n";
-    Rng shuf(20261222);
+    if(road){
+        assert(int(pool.size())>=3*m);
+        origins.assign(pool.begin()+2*m,pool.begin()+3*m);
+        Rng ev(seed);
+        for(int k=int(pool.size())-1;k>0;--k) ev.next();
+        for(int i=0;i<n;++i){budget[i]=round(900+ev.next()*1300);penalty[i]=5000;}
+    }
+    // Precompute route metadata (outside query timer, matching JS protocol)
+    std::vector<RouteMeta> rMeta(m);
+    for (int j = 0; j < m; ++j) {
+        auto ps = shortest_paths(g, pickups[j], {dropoffs[j]});
+        rMeta[j] = road?road_meta(ps[0],true):make_route_meta(g, ps[0], 10, payload[j], true);
+    }
+    std::vector<RouteMeta> aMeta(m * n);
+    for (int i = 0; i < n; ++i) {
+        auto ps = shortest_paths(g, origins[i], pickups);
+        for (int j = 0; j < m; ++j) aMeta[j * n + i] = road?road_meta(ps[j],false):make_route_meta(g, ps[j], speed[i], 0.0, false);
+    }
 
-    for (const auto& job : jobs) {
-        int m = job.m, n = job.m;
-        for (const auto& g : cities) {
-            for (int s = 0; s <= job.seeds; ++s) {
-                uint32_t seed = job.seed0 + s;
-                bool isWarm = (s == 0);
-                Rng rng(seed);
-                // Sample m distinct pickups and m distinct dropoffs; origins sampled independently (distinct among origins)
-                std::vector<int> pool = g.sites;
-                for (int i = static_cast<int>(pool.size()) - 1; i > 0; --i) std::swap(pool[i], pool[rng.randint(i + 1)]);
-                assert(static_cast<int>(pool.size()) >= m + 1);
-                std::vector<int> pickups(pool.begin(), pool.begin() + m);
-                // If 2*m <= sites.size(), disjoint dropoffs; else sample distinct dropoffs != pickup[j]
-                std::vector<int> dropoffs(m);
-                if (static_cast<int>(pool.size()) >= 2 * m) {
-                    dropoffs.assign(pool.begin() + m, pool.begin() + 2 * m);
-                } else {
-                    for (int j = 0; j < m; ++j) dropoffs[j] = pool[(j + m) % pool.size()];
-                }
-                std::vector<int> opool = g.sites;
-                for (int i = static_cast<int>(opool.size()) - 1; i > 0; --i) std::swap(opool[i], opool[rng.randint(i + 1)]);
-                std::vector<int> origins(opool.begin(), opool.begin() + n);
+    WindField F = road?WindField{0.,job.K,{}}:build_weather(seed * 2654435761u, 5.0, job.K);
+    std::unique_ptr<RiskIndex> index;
+    if(risk) index=std::make_unique<RiskIndex>(F,road,(seed^1315423911u)*0x9e3779b1u);
 
-                std::vector<double> payload(m), budget(n), penalty(m, 80000.0);
-                std::vector<int> speed(n);
-                const double pChoices[3] = {0.0, 0.25, 0.5};
-                const int sChoices[3] = {8, 10, 12};
-                for (int j = 0; j < m; ++j) payload[j] = pChoices[rng.randint(3)];
-                for (int i = 0; i < n; ++i) {
-                    speed[i] = sChoices[rng.randint(3)];
-                    budget[i] = std::round(1000.0 * (17.0 + rng.next() * 19.0));
-                }
-
-                // Precompute route metadata (outside query timer, matching JS protocol)
-                std::vector<RouteMeta> rMeta(m);
-                for (int j = 0; j < m; ++j) {
-                    auto ps = shortest_paths(g, pickups[j], {dropoffs[j]});
-                    rMeta[j] = make_route_meta(g, ps[0], 10, payload[j], true);
-                }
-                std::vector<RouteMeta> aMeta(m * n);
-                for (int i = 0; i < n; ++i) {
-                    auto ps = shortest_paths(g, origins[i], pickups);
-                    for (int j = 0; j < m; ++j) aMeta[j * n + i] = make_route_meta(g, ps[j], speed[i], 0.0, false);
-                }
-
-                WindField F = build_weather(seed * 2654435761u, 5.0, job.K);
-
-                auto make_env = [&](bool direct) {
-                    QueryEnv Q;
-                    Q.m = m; Q.n = n; Q.F = &F; Q.gust = job.gust; Q.direct = direct;
-                    Q.p = penalty; Q.b = budget;
-                    Q.has_mom.assign(3840 * 3, 0); Q.mom_cache.resize(3840 * 3);
-                    Q.has_ex.assign(3840 * 3, 0); Q.ex_cache.resize(3840 * 3);
-                    Q.a.resize(m * n); Q.r.resize(m);
-                    double alpha = job.gust ? 0.08 : 0.0;
-                    for (int j = 0; j < m; ++j) {
-                        const auto& rm = rMeta[j];
-                        double dmax = 1.0 + alpha * (F.W / rm.speed) * (F.W / rm.speed);
-                        Q.r[j] = {std::floor(rm.f * (rm.fixed + rm.len / (rm.speed + F.W)) - 1e-6),
+    auto make_env = [&](bool direct) {
+        QueryEnv Q;
+        Q.m = m; Q.n = n; Q.F = &F; Q.gust = job.gust; Q.direct = direct;
+        Q.risk=index.get(); Q.cachedGust=tag=="memo";
+        Q.p = penalty; Q.b = budget;
+        Q.has_mom.assign(3840 * 3, 0); Q.mom_cache.resize(3840 * 3);
+        Q.has_ex.assign(3840 * 3, 0); Q.ex_cache.resize(3840 * 3);
+        Q.a.resize(m * n); Q.r.resize(m);
+        double alpha = job.gust ? 0.08 : 0.0;
+        for (int j = 0; j < m; ++j) {
+            const auto& rm = rMeta[j];
+            double dmax = 1.0 + alpha * (F.W / rm.speed) * (F.W / rm.speed);
+            Q.r[j] = road?Atom{floor(rm.fixed+rm.f*rm.len/16.-1e-6),ceil(rm.fixed+rm.f*rm.len/3.5+1e-6),0,direct?4:1,&rm}:Atom{std::floor(rm.f * (rm.fixed + rm.len / (rm.speed + F.W)) - 1e-6),
+                      std::ceil(rm.f * (rm.fixed + dmax * rm.len / (rm.speed - F.W)) + 1e-6),
+                      0, direct ? 4 : 1, &rm};
+        }
+        for (int j = 0; j < m; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const auto& rm = aMeta[j * n + i];
+                double dmax = 1.0 + alpha * (F.W / rm.speed) * (F.W / rm.speed);
+                Q.a[j * n + i] = road?Atom{floor(rm.fixed+rm.f*rm.len/16.-1e-6),ceil(rm.fixed+rm.f*rm.len/3.5+1e-6),0,direct?4:1,&rm}:Atom{std::floor(rm.f * (rm.fixed + rm.len / (rm.speed + F.W)) - 1e-6),
                                   std::ceil(rm.f * (rm.fixed + dmax * rm.len / (rm.speed - F.W)) + 1e-6),
                                   0, direct ? 4 : 1, &rm};
-                    }
-                    for (int j = 0; j < m; ++j) {
-                        for (int i = 0; i < n; ++i) {
-                            const auto& rm = aMeta[j * n + i];
-                            double dmax = 1.0 + alpha * (F.W / rm.speed) * (F.W / rm.speed);
-                            Q.a[j * n + i] = {std::floor(rm.f * (rm.fixed + rm.len / (rm.speed + F.W)) - 1e-6),
-                                              std::ceil(rm.f * (rm.fixed + dmax * rm.len / (rm.speed - F.W)) + 1e-6),
-                                              0, direct ? 4 : 1, &rm};
-                        }
-                    }
-                    return Q;
-                };
-
-                // Exact ground truth reference
-                QueryEnv refQ = make_env(true);
-                auto refRes = run_operator(refQ, "dense");
-                double refOpt = 0;
-                for (int j = 0; j < m; ++j) {
-                    int i = refRes.match[j];
-                    refOpt += i < 0 ? refQ.p[j] : (refQ.a[j * n + i].lo + refQ.r[j].lo);
-                }
-
-                int reps = isWarm ? 1 : 3;
-                for (int rep = 1; rep <= reps; ++rep) {
-                    auto order = job.modes;
-                    for (int i = static_cast<int>(order.size()) - 1; i > 0; --i) std::swap(order[i], order[shuf.randint(i + 1)]);
-                    for (const auto& mode : order) {
-                        QueryEnv q = make_env(mode == "dense");
-                        RunResult rr = run_operator(q, mode);
-                        // Verify uniqueness, budget feasibility, exact optimality
-                        std::vector<uint8_t> used(n, 0);
-                        double realCost = 0;
-                        for (int j = 0; j < m; ++j) {
-                            int i = rr.match[j];
-                            if (i >= 0) {
-                                assert(!used[i]); used[i] = 1;
-                                double e = refQ.a[j * n + i].lo + refQ.r[j].lo;
-                                assert(e <= refQ.b[i]);
-                                realCost += e;
-                            } else realCost += refQ.p[j];
-                        }
-                        assert(std::abs(realCost - refOpt) < 1e-6);
-                        if (!isWarm) {
-                            out << job.regime << ',' << g.name << ',' << m << ',' << job.K << ','
-                                << seed << ',' << rep << ',' << mode << ','
-                                << std::fixed << std::setprecision(4)
-                                << rr.ms << ',' << rr.tEvalL1 << ',' << rr.tEvalL2 << ','
-                                << rr.tOpt << ',' << rr.tVer << ','
-                                << std::setprecision(0) << refOpt << ',' << realCost << ','
-                                << rr.solves << ',' << rr.coarse << ',' << rr.fine << ',' << rr.returns << '\n';
-                        }
-                    }
-                }
             }
         }
-        std::cerr << "Finished C++17 " << job.regime << " m=" << m << "\n";
+        return Q;
+    };
+
+    prep=now_ms()-prep;
+    // Exact ground truth reference
+    QueryEnv refQ = make_env(true);
+    if(tag=="gust") refQ.cachedGust=true; // Algebraically identical tile sums. Untimed oracle only.
+    auto refRes = run_operator(refQ, "oracle");
+    double refOpt = 0;
+    for (int j = 0; j < m; ++j) {
+        int i = refRes.match[j];
+        refOpt += i < 0 ? refQ.p[j] : (refQ.a[j * n + i].lo + refQ.r[j].lo);
     }
-    std::cout << "CPP_BENCH_DONE\n";
+
+
+    if(!train_path.empty()){
+        std::ofstream f(train_path,std::ios::binary);
+        for(int j=0;j<m;j++)for(int i=0;i<n;i++){
+            double c=refQ.a[j*n+i].lo+refQ.r[j].lo;
+            int w=c<=budget[i]?int(std::max(0.,penalty[j]-c)):0;
+            f.write((char*)&w,sizeof(w));
+        }
+        f.close();assert(f.good());return 0;
+    }
+    for (int rep = 1; rep <= reps; ++rep) {
+        auto order = job.modes;
+        for (int i = static_cast<int>(order.size()) - 1; i > 0; --i) std::swap(order[i], order[shuf.randint(i + 1)]);
+        for (const auto& mode : order) {
+            QueryEnv q = make_env(mode == "dense");
+            RunResult rr = run_operator(q, mode);
+            // Check all intervals against the exact matrix outside the timer.
+            for(size_t k=0;k<q.a.size();++k) assert(q.a[k].lo<=refQ.a[k].lo && q.a[k].hi>=refQ.a[k].lo);
+            for(size_t k=0;k<q.r.size();++k) assert(q.r[k].lo<=refQ.r[k].lo && q.r[k].hi>=refQ.r[k].lo);
+            // Verify uniqueness, budget feasibility, exact optimality
+            std::vector<uint8_t> used(n, 0);
+            double realCost = 0;
+            for (int j = 0; j < m; ++j) {
+                int i = rr.match[j];
+                if (i >= 0) {
+                    assert(!used[i]); used[i] = 1;
+                    double e = refQ.a[j * n + i].lo + refQ.r[j].lo;
+                    assert(e <= refQ.b[i]);
+                    realCost += e;
+                } else realCost += refQ.p[j];
+            }
+            assert(std::abs(realCost - refOpt) < 1e-6);
+            {
+                out << job.regime << ',' << g.name << ',' << m << ',' << job.K << ','
+                    << seed << ',' << rep << ',' << mode << ','
+                    << std::fixed << std::setprecision(4)
+                    << rr.ms << ',' << rr.tEvalL1 << ',' << rr.tEvalL2 << ','
+                    << rr.tOpt << ',' << rr.tVer << ','
+                    << std::setprecision(0) << refOpt << ',' << realCost << ','
+                    << rr.solves << ',' << rr.coarse << ',' << rr.fine << ',' << rr.returns << ',' << q.shifts << ',' << q.batches << ',' << q.fallbacks
+                    << ',' << (q.selected.empty()?mode:q.selected) << ',' << std::setprecision(6) << q.decision << ',' << q.probe << ',' << prep << ',' << q.graph_ms << '\n';
+            }
+        }
+    }
+    out.close(); assert(out.good());
     return 0;
 }
+#endif

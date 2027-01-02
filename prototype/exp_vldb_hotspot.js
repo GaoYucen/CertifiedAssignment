@@ -7,13 +7,13 @@
 const fs = require('node:fs')
 fs.mkdirSync('results_v2', { recursive: true })
 const assert = require('node:assert/strict')
-const grids = require('../R08/grids.json')
+const grids = require('../benchmark/data/grids.json')
 const { network, tree } = require('./routes')
 const { weather, riskIndex, tail } = require('./provider')
 const { pdProvider, fastV2, baselineV2, checkGrouped, totalGrouped } = require('./engine_v2')
-const { hungarian } = require('../research/mixed')
-const { Heap } = require('../research/heap')
-const { random } = require('../engine')
+const { hungarian } = require('./lib/mixed')
+const { Heap } = require('./lib/heap')
+const { random } = require('./lib/random')
 
 // Sample k distinct sites from `sites` with 80% drawn from 3 Gaussian hotspots (sigma=6 cells)
 function sampleHotspot(sites, W, k, hubs, rng, hotProb = 0.8) {

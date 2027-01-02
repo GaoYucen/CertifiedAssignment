@@ -7,9 +7,9 @@ const { weather, key, bounds, exact, tail, watts, riskIndex } = require('./provi
 const { shortest } = require('./incremental')
 const { repairShortest, verifyWarm } = require('./repair')
 const { components } = require('./solver')
-const { hungarian } = require('../research/mixed')
-const { ikm } = require('../research/ikm')
-const { random } = require('../engine')
+const { hungarian } = require('./lib/mixed')
+const { ikm } = require('./lib/ikm')
+const { random } = require('./lib/random')
 const { t: durParam } = require('./power.json')
 
 // Class definitions for heterogeneous fleets (G >= 1).

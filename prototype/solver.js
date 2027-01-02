@@ -4,7 +4,7 @@
 // a[j][i] is flight to site; r[j] is its shared recovery. Energy and budget
 // use the same units. No coordinates, simulator state or hidden exact values
 // are available in the matching operator.
-const {hungarian}=require('../research/mixed')
+const {hungarian}=require('./lib/mixed')
 function matrix({a,r,b},mode,plan=null){
  return a.map((row,j)=>row.map((x,i)=>{
    const y=r[j], lo=x.lo+y.lo,hi=x.hi+y.hi

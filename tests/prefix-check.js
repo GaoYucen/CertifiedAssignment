@@ -1,8 +1,8 @@
 'use strict'
 // Independently enumerate all 3^6 vectors of disclosure depths for two rows,
 // two aircraft and two paid slots per term. Test every corner per prefix.
-const {witness}=require('./witness'),assert=require('node:assert/strict')
-const rng=require('../engine').random(2027),pick=n=>Math.floor(rng()*n)
+const {witness}=require('../prototype/witness'),assert=require('node:assert/strict')
+const rng=require('../prototype/lib/random').random(2027),pick=n=>Math.floor(rng()*n)
 const plans=[[-1,-1],[-1,0],[-1,1],[0,-1],[1,-1],[0,1],[1,0]]
 let maxRatio=0,free=0
 for(let test=0;test<500;test++){

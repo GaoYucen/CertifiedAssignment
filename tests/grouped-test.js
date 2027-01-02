@@ -5,10 +5,10 @@
 //    multi-level grouped-sharing instances (including P*=0 zero-cost certificate checks!)
 // 3. Nonlinear gust-drag high-fidelity kernel enclosure check (simK > 0)
 const assert = require('node:assert/strict')
-const { fastV2, baselineV2, checkGrouped, totalGrouped, pdWorkload, pdProvider } = require('./engine_v2')
-const { weather } = require('./provider')
-const { hungarian } = require('../research/mixed')
-const { random } = require('../engine')
+const { fastV2, baselineV2, checkGrouped, totalGrouped, pdWorkload, pdProvider } = require('../prototype/engine_v2')
+const { weather } = require('../prototype/provider')
+const { hungarian } = require('../prototype/lib/mixed')
+const { random } = require('../prototype/lib/random')
 
 const rng = random(20261217)
 

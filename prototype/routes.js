@@ -1,5 +1,5 @@
 'use strict'
-const {Heap}=require('../research/heap'),{random}=require('../engine'),grids=require('../R08/grids.json')
+const {Heap}=require('./lib/heap'),{random}=require('./lib/random'),grids=require('../benchmark/data/grids.json')
 const maps=new Map()
 function network(city){
  if(maps.has(city))return maps.get(city)
